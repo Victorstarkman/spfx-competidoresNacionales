@@ -1,4 +1,4 @@
-import {SPHttpClient} from '@microsoft/sp-http';
+import {SPHttpClient, type ISPHttpClientOptions, type SPHttpClientResponse} from '@microsoft/sp-http';
 import type { ICompetidor } from '../models/ICompetidor';
 import type { IAntecedente } from '../models/IAntecedents';
 
@@ -18,39 +18,57 @@ const listas = {
     cronologia: 'b06863ce-2dc8-4388-992a-f9daa27b006e'
 }
 
-const consultarLista = async (
+// Recorre todas las paginas de una consulta REST siguiendo el nextLink
+// ('@odata.nextLink' o 'odata.nextLink' segun el formato OData) y acumula 'value'.
+const consultarTodasLasPaginas = async (
     spHttpClient: SPHttpClient,
-    listaId: string
+    urlInicial: string,
+    mensajeError: (estado: number) => string,
+    opciones?: ISPHttpClientOptions
 ): Promise<unknown[]> => {
-
-    let url: string | undefined =
-        `${sitio}/_api/web/lists(guid'${listaId}')/items?$top=100`;
-
+    const maxPaginas = 100;
+    const visitadas = new Set<string>();
     const resultados: unknown[] = [];
 
-    while (url) {
-        const respuesta = await spHttpClient.get(
+    let url: string | undefined = urlInicial;
+
+    while (url && visitadas.size < maxPaginas && !visitadas.has(url)) {
+        visitadas.add(url);
+
+        const respuesta: SPHttpClientResponse = await spHttpClient.get(
             url,
-            SPHttpClient.configurations.v1
+            SPHttpClient.configurations.v1,
+            opciones
         );
 
         if (!respuesta.ok) {
-            throw new Error(
-                `Error SharePoint: ${respuesta.status}`
-            );
+            throw new Error(mensajeError(respuesta.status));
         }
 
         const datos: {
             value: unknown[];
             '@odata.nextLink'?: string;
+            'odata.nextLink'?: string;
         } = await respuesta.json();
 
         resultados.push(...datos.value);
 
-        url = datos['@odata.nextLink'];
+        url = datos['@odata.nextLink'] || datos['odata.nextLink'];
     }
 
     return resultados;
+};
+
+const consultarLista = async (
+    spHttpClient: SPHttpClient,
+    listaId: string
+): Promise<unknown[]> => {
+
+    return consultarTodasLasPaginas(
+        spHttpClient,
+        `${sitio}/_api/web/lists(guid'${listaId}')/items?$top=100`,
+        (estado) => `Error SharePoint: ${estado}`
+    );
 };
 export const consultarCompetidores = async (
     spHttpClient: SPHttpClient,
@@ -146,46 +164,16 @@ export const existeCompetidor = async (
 
     const URL =
         `${sitio}/_api/web/lists(guid'${listas.competidores}')/items` +
-        `?$select=Id,Title&$top=100`;
+        `?$select=Id,Title&$top=5000`;
 
-   // console.log('Nombre ingresado:', nombre);
-    //console.log('Nombre normalizado:', nombreNormalizado);
-    /* console.log(
-        'Mega S.R.L. normalizado:',
-        NormalizarNombre('Mega S.R.L.')
-    ); */
-
-    const respuesta = await spHttpClient.get(
+    const competidores = await consultarTodasLasPaginas(
+        spHttpClient,
         URL,
-        SPHttpClient.configurations.v1,
-        {
-            headers: {
-                Accept: 'application/json;odata=nometadata'
-            }
-        }
-    );
+        (estado) => `Error al verificar duplicados: ${estado}`,
+        { headers: { Accept: 'application/json;odata=nometadata' } }
+    ) as Array<{ Id: number; Title: string }>;
 
-    if (!respuesta.ok) {
-        throw new Error(
-            `Error al verificar duplicados: ${respuesta.status}`
-        );
-    }
-
-    const datos: {
-        value: Array<{ Id: number; Title: string }>
-    } = await respuesta.json();
-
-    //console.log('Competidores recuperados:', datos.value.length);
-
-  /*   console.log(
-        'Registros relacionados con Mega:',
-        datos.value.filter(competidor =>
-            NormalizarNombre(competidor.Title).indexOf('mega') !== -1
-        )
-    ); */
-    
-
-    const duplicado = datos.value.some(competidor => {
+    const duplicado = competidores.some(competidor => {
         if(competidor.Id === idExcluir){
             return false;
         }

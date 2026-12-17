@@ -164,11 +164,12 @@ const FormularioCompetidor = (props: IFormularioCompetidorProps):React.ReactElem
                  datosParaGuardar.nombre,
                  props.competidorParaEditar?.Id)
             if(duplicado){
-                setErrores({
-                    ...errores,
+                setErrores(prev => ({
+                    ...prev,
                     nombre: 'Ya existe otro competidor con ese nombre'
-                })
-            }     
+                }))
+                return;
+            }
             if (props.competidorParaEditar) {
 
                 // MODIFICAR COMPETIDOR EXISTENTE
